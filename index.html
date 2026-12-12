@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ami</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; padding: 12px; max-width: 600px; margin: 0 auto; }
+    .header { font-size: 18px; font-weight: bold; padding-bottom: 8px; border-bottom: 1px solid #ddd; margin-bottom: 8px; }
+    input, textarea, button { width: 100%; box-sizing: border-box; font-size: 16px; margin-bottom: 8px; padding: 8px; }
+    button { background: #1a73e8; color: #fff; border: none; border-radius: 4px; padding: 10px; }
+    button.clear { background: #666; margin-top: 4px; }
+    #chat { background: #f4f4f4; padding: 10px; border-radius: 4px; min-height: 140px; max-height: 340px; overflow-y: auto; }
+    .msg { margin-bottom: 10px; white-space: pre-wrap; line-height: 1.4; }
+    .user { color: #0b57d0; font-weight: bold; }
+    .model { color: #111; }
+    .lbl { font-size: 13px; color: #444; display: block; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">Ami</div>
+
+  <div id="chat">Say hey to Ami below...</div>
+  <br>
+
+  <textarea id="prompt" rows="3" placeholder="Text Ami..."></textarea>
+  <button id="sendBtn" type="button">Send</button>
+  <button id="clearBtn" type="button" class="clear">Clear</button>
+
+  <br><br>
+  <span class="lbl">API Key (saved on this phone):</span>
+  <input id="key" type="password" placeholder="Paste Gemini API Key">
+
+  <span class="lbl">Ami's Vibe:</span>
+  <textarea id="persona" rows="3" placeholder="How should Ami talk?"></textarea>
+
+  <script>
+    var defaultPersona = "Your name is Ami. Talk like a real, chill, honest girl texting a friend—never sound like an AI or assistant. Keep replies natural, casual, and straightforward. Never say 'As an AI', avoid stiff corporate words, and skip bullet lists unless asked. Match my message length and energy.";
+
+    var keyBox = document.getElementById('key');
+    var personaBox = document.getElementById('persona');
+    var chatBox = document.getElementById('chat');
+    var promptBox = document.getElementById('prompt');
+    var sendBtn = document.getElementById('sendBtn');
+    var clearBtn = document.getElementById('clearBtn');
+
+    window.onerror = function(msg, url, line) {
+      chatBox.innerHTML += '<div class="msg" style="color:red;">JS Error (line ' + line + '): ' + msg + '</div>';
+    };
+
+    try {
+      keyBox.value = localStorage.getItem('gem_key') || '';
+      personaBox.value = localStorage.getItem('gem_persona') || defaultPersona;
+    } catch (e) {}
+
+    var historyList = [];
+    try {
+      historyList = JSON.parse(localStorage.getItem('gem_chat') || '[]');
+    } catch (e) {
+      historyList = [];
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderChat(statusText) {
+      if (historyList.length === 0 && !statusText) {
+        chatBox.innerHTML = 'Say hey to Ami below...';
+        return;
+      }
+      var html = '';
+      for (var i = 0; i < historyList.length; i++) {
+        var turn = historyList[i];
+        var label = turn.role === 'user' ? 'You: ' : 'Ami: ';
+        var cls = turn.role === 'user' ? 'user' : 'model';
+        var txt = (turn.parts && turn.parts[0] && turn.parts[0].text) ? turn.parts[0].text : '';
+        html += '<div class="msg ' + cls + '">' + label + escapeHtml(txt) + '</div>';
+      }
+      if (statusText) {
+        html += '<div class="msg">' + escapeHtml(statusText) + '</div>';
+      }
+      chatBox.innerHTML = html;
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function clearChat() {
+      historyList = [];
+      try { localStorage.removeItem('gem_chat'); } catch (e) {}
+      renderChat();
+    }
+
+    function ask() {
+      var k = (keyBox.value || '').replace(/\s+/g, '');
+      var p = personaBox.value || defaultPersona;
+      var q = promptBox.value || '';
+
+      if (!k) {
+        chatBox.innerHTML = '<div class="msg" style="color:red;">Paste your Gemini API key in the API Key box below first.</div>';
+        return;
+      }
+      if (!q.replace(/\s+/g, '')) {
+        return;
+      }
+
+      try {
+        localStorage.setItem('gem_key', k);
+        localStorage.setItem('gem_persona', p);
+      } catch (e) {}
+
+      historyList.push({ role: 'user', parts: [{ text: q }] });
+      promptBox.value = '';
+      renderChat('Ami is typing...');
+
+      var xhr = new XMLHttpRequest();
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent';
+      xhr.open('POST', url, true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.setRequestHeader('x-goog-api-key', k);
+
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+          try {
+            var res = JSON.parse(xhr.responseText);
+            if (res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts && res.candidates[0].content.parts[0]) {
+              var reply = res.candidates[0].content.parts[0].text;
+              historyList.push({ role: 'model', parts: [{ text: reply }] });
+              try { localStorage.setItem('gem_chat', JSON.stringify(historyList)); } catch (e) {}
+              renderChat();
+            } else if (res.error) {
+              historyList.pop();
+              renderChat('API Error: ' + res.error.message);
+            } else {
+              historyList.pop();
+              renderChat(xhr.responseText);
+            }
+          } catch (e) {
+            historyList.pop();
+            renderChat('Error (status ' + xhr.status + '): ' + xhr.responseText);
+          }
+        }
+      };
+
+      var payload = {
+        systemInstruction: {
+          parts: [{ text: p }]
+        },
+        contents: historyList
+      };
+      xhr.send(JSON.stringify(payload));
+    }
+
+    sendBtn.onclick = ask;
+    clearBtn.onclick = clearChat;
+    renderChat();
+  </script>
+</body>
+</html>
